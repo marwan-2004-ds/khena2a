@@ -1,0 +1,972 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KHENA'A</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin:0; background:#1d0b35; color:#eee; font-family:Tahoma, "Segoe UI", sans-serif; text-align:center; }
+  h1 { color:#ffd21f; margin:14px 0 4px; font-size:44px; text-shadow:3px 3px 0 #a3245c; }
+  .sub { margin:0 0 14px; color:#c9b6ee; }
+  .cards { display:flex; gap:20px; justify-content:center; flex-wrap:wrap; }
+  .card { background:#2c1450; border:3px solid #ff4d5e; border-radius:10px; padding:12px; width:310px; }
+  .card.ref { border-color:#ffd21f; }
+  .pair { display:flex; gap:10px; justify-content:center; }
+  .body { width:200px; height:240px; image-rendering:pixelated; background:linear-gradient(#3a1b66,#6b46a8); border-radius:8px; }
+  select { font-family:inherit; font-size:14px; padding:4px; border-radius:6px; }
+  .card.p2 { border-color:#46c8ff; }
+  .status { font-size:12px; color:#c9b6ee; min-height:32px; margin-top:6px; }
+  #cutter { display:none; position:fixed; inset:0; background:rgba(12,3,28,.96); z-index:5; padding-top:10px; }
+  #cutter canvas { cursor:crosshair; touch-action:none; background:#000; border-radius:8px; }
+  input[type=color] { width:36px; height:28px; padding:1px; flex:none; }
+  button:disabled { opacity:.4; cursor:default; }
+  button, .file { white-space:nowrap; }
+  .card h2 { margin:0 0 8px; font-size:18px; }
+  .face { background:#4a2480; cursor:grab; border-radius:8px; touch-action:none; width:130px; height:156px; align-self:center; }
+  .row { margin-top:8px; display:flex; gap:8px; align-items:center; justify-content:center; }
+  input[type=text] { width:100%; padding:6px; border-radius:6px; border:0; text-align:center; font-size:16px; }
+  button, .file { font-family:inherit; font-size:16px; font-weight:bold; border:0; border-radius:8px; padding:9px 18px; cursor:pointer; background:#ffd21f; color:#2a0d4a; }
+  .file { display:inline-block; background:#7df0c0; }
+  .file input { display:none; }
+  button.alt { background:#c9b6ee; }
+  #stage { display:none; }
+  canvas#game { width:min(100vw, 960px, calc((100vh - 130px) * 16 / 9)); aspect-ratio:16/9; image-rendering:pixelated; border:4px solid #7b3fb8; border-radius:8px; margin-top:8px; }
+  .keys { font-size:14px; color:#e6dcff; padding:6px; line-height:1.8; }
+  .moves { display:flex; gap:16px; justify-content:center; flex-wrap:wrap; text-align:left; }
+  .moves section { background:#2c1450; border-radius:8px; padding:8px 16px; width:310px; }
+  .moves h3 { margin:2px 0 4px; letter-spacing:2px; }
+  .moves kbd { display:inline-block; min-width:30px; text-align:center; margin-right:3px; }
+  kbd { background:#5a2f95; border-radius:4px; padding:1px 7px; color:#fff; font-family:monospace; }
+</style>
+</head>
+<body>
+
+<div id="setup">
+  <h1>KHENA'A</h1>
+  <p class="sub">Upload a photo for each fighter and the referee. The face and hair are cut out automatically.</p>
+  <div class="cards" id="cards"></div>
+  <p>
+    <button id="play2">2 PLAYERS</button>
+    <button id="play1" class="alt">1 PLAYER VS CPU</button>
+  </p>
+  <div class="keys" id="help"></div>
+</div>
+
+<div id="cutter">
+  <p>Hold the mouse button and draw around the head (hair to chin), then press Use this face.</p>
+  <canvas id="cutCanvas"></canvas>
+  <p><button id="cutOk">Use this face</button> <button id="cutCancel" class="alt">Cancel</button></p>
+</div>
+
+<div id="stage">
+  <canvas id="game" width="960" height="540"></canvas>
+  <div class="keys" id="help2"></div>
+  <button id="back" class="alt">Back to fighter select</button>
+</div>
+
+<script>
+"use strict";
+const keyList = (title, color, k) => `<section><h3 style="color:${color}">${title}</h3>
+  <div><kbd>${k[0]}</kbd><kbd>${k[1]}</kbd> Walk (hold back to block)</div>
+  <div><kbd>${k[2]}</kbd> Jump</div><div><kbd>${k[3]}</kbd> Crouch</div>
+  <div><kbd>${k[4]}</kbd> Punch</div><div><kbd>${k[5]}</kbd> Kick</div>
+  <div><kbd>${k[6]}</kbd> Wrestling throw (get close)</div>
+  <div><kbd>${k[7]}</kbd> Special (when the purple bar is full)</div></section>`;
+help.innerHTML = help2.innerHTML = `<div class="moves">
+  ${keyList("PLAYER 1", "#ff4d5e", ["A", "D", "W", "S", "F", "G", "R", "H"])}
+  ${keyList("PLAYER 2", "#46c8ff", ["←", "→", "↑", "↓", "K", "L", "I", "J"])}</div>
+  <p>Win 2 rounds to be champion. Knocked down? Mash your punch key before the referee counts to 3.<br>
+  <kbd>P</kbd> pause · <kbd>M</kbd> mute · <kbd>Enter</kbd> rematch</p>`;
+
+/* ---------- character setup ---------- */
+const HEAD_H = 56;                       // pixels from top of hair to chin
+const TITLES = ["PLAYER 1", "PLAYER 2", "REFEREE"];
+const chars = [0, 1, 2].map(i => ({
+  name: TITLES[i], color: ["#d63b4c", "#1f8fd6", "#f4f4f6"][i],
+  style: i ? "tank" : "track", hat: "none", img: null,
+  head: document.createElement("canvas"), chin: HEAD_H, cx: 22, skin: "#d29a6c"
+}));
+const blank = (w, h) => Object.assign(document.createElement("canvas"), { width: w, height: h });
+
+// photo + mask (same size, opaque = keep) -> pixel-art head that keeps the face's real outline
+function makeHead(c, photo, mask, chinY, faceX) {
+  const m = mask.getContext("2d").getImageData(0, 0, mask.width, mask.height).data;
+  let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+  for (let y = 0; y < mask.height; y++) for (let x = 0; x < mask.width; x++)
+    if (m[(y * mask.width + x) * 4 + 3] > 127) {
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+  if (x1 - x0 < 8 || y1 - y0 < 8) return false;
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  const scale = Math.min(HEAD_H / (Math.min(chinY, y1) - y0 + 1), 66 / bw, 84 / bh);
+  const w = Math.max(1, Math.round(bw * scale)), h = Math.max(1, Math.round(bh * scale));
+
+  const cut = blank(bw, bh), cg = cut.getContext("2d");
+  cg.drawImage(mask, -x0, -y0);
+  cg.globalCompositeOperation = "source-in";
+  cg.drawImage(photo, -x0, -y0);
+
+  // shrink in halves so fine features survive
+  let step = cut;
+  while (step.width > w * 2) {
+    const half = blank(Math.ceil(step.width / 2), Math.ceil(step.height / 2));
+    half.getContext("2d").drawImage(step, 0, 0, half.width, half.height);
+    step = half;
+  }
+  const small = blank(w, h), g = small.getContext("2d", { willReadFrequently: true });
+  g.imageSmoothingQuality = "high";
+  g.drawImage(step, 0, 0, w, h);
+  const d = g.getImageData(0, 0, w, h), p = d.data, o = new Uint8ClampedArray(p);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const k = (y * w + x) * 4;
+    const near = (dx, dy, j) => {
+      const n = (Math.max(0, Math.min(h - 1, y + dy)) * w + Math.max(0, Math.min(w - 1, x + dx))) * 4;
+      return o[n + 3] > 127 ? o[n + j] : o[k + j];
+    };
+    const sharp = [0, 1, 2].map(j => o[k + j] + .5 * (o[k + j] - (near(-1, 0, j) + near(1, 0, j) + near(0, -1, j) + near(0, 1, j)) / 4));
+    const lum = (sharp[0] + sharp[1] + sharp[2]) / 3;
+    for (let j = 0; j < 3; j++) p[k + j] = Math.round(((lum + (sharp[j] - lum) * 1.15 - 128) * 1.08 + 131) / 14) * 14;
+    p[k + 3] = o[k + 3] > 127 ? 255 : 0;
+  }
+  g.putImageData(d, 0, 0);
+  c.head = small;
+  c.chin = Math.round((Math.min(chinY, y1) - y0 + 1) * scale);
+  c.cx = Math.max(0, Math.min(w, Math.round((faceX - x0) * scale)));
+
+  // skin colour from the middle of the face
+  const sx = c.cx, sy = Math.round(c.chin * .62);
+  let r = 0, gr = 0, b = 0, n = 0;
+  for (let y = sy - 8; y < sy + 8; y++) for (let x = sx - 12; x < sx + 12; x++) {
+    if (x < 0 || y < 0 || x >= w || y >= h) continue;
+    const k = (y * w + x) * 4;
+    if (p[k + 3] && p[k] > 60 && p[k] >= p[k + 2]) { r += p[k]; gr += p[k + 1]; b += p[k + 2]; n++; }
+  }
+  c.skin = n ? `rgb(${r / n | 0},${gr / n | 0},${b / n | 0})` : "#c98f66";
+  return true;
+}
+
+function defaultHead(c, i) {
+  const photo = blank(200, 240), g = photo.getContext("2d");
+  const r = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+  r("#d79c6e", 0, 0, 200, 240);
+  r(["#3b2012", "#2a1a14", "#777"][i], 0, 0, 200, i ? 44 : 66);
+  r("#2a1710", 42, 86, 44, 10); r("#2a1710", 114, 86, 44, 10);
+  r("#fff", 48, 106, 32, 16); r("#fff", 120, 106, 32, 16);
+  r("#24120c", 62, 106, 14, 16); r("#24120c", 124, 106, 14, 16);
+  r("#b87a50", 92, 115, 16, 45); r("#b87a50", 84, 150, 32, 10);
+  r("#8e3b34", 68, 182, 64, 10);
+  if (i === 1) r("#3a241a", 40, 198, 120, 44);
+  if (i === 2) r("#555", 56, 168, 88, 10);
+  const mask = blank(200, 240), m = mask.getContext("2d");
+  m.beginPath(); m.ellipse(100, 120, 90, 118, 0, 0, 7); m.fill();
+  makeHead(c, photo, mask, 238, 100);
+}
+
+/* automatic cut-out: Google's MediaPipe model, runs inside the browser */
+const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite";
+let segmenter = null;
+function loadSegmenter() {
+  segmenter = segmenter || (async () => {
+    const v = await import(MP + "/vision_bundle.mjs");
+    const files = await v.FilesetResolver.forVisionTasks(MP + "/wasm");
+    return v.ImageSegmenter.createFromOptions(files, {
+      baseOptions: { modelAssetPath: MODEL }, runningMode: "IMAGE",
+      outputCategoryMask: true, outputConfidenceMasks: false
+    });
+  })();
+  segmenter.catch(() => segmenter = null);
+  return segmenter;
+}
+
+// classes: 0 background, 1 hair, 2 body skin, 3 face skin, 4 clothes, 5 accessories
+function findHead(seg, image) {
+  const res = seg.segment(image), mk = res.categoryMask;
+  const W = mk.width, H = mk.height, cls = Uint8Array.from(mk.getAsUint8Array());
+  res.close();
+  const seen = new Uint8Array(W * H);
+  const flood = (start, ok) => {
+    const list = [start]; seen[start] = 1;
+    for (let n = 0; n < list.length; n++) {
+      const i = list[n], x = i % W;
+      for (const j of [x ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W])
+        if (j >= 0 && j < W * H && !seen[j] && ok(cls[j])) { seen[j] = 1; list.push(j); }
+    }
+    return list;
+  };
+  let face = [];                          // the biggest face in the photo
+  for (let i = 0; i < W * H; i++) if (cls[i] === 3 && !seen[i]) {
+    const l = flood(i, k => k === 3);
+    if (l.length > face.length) face = l;
+  }
+  if (face.length < W * H * .002) return null;
+  let sx = 0, chin = 0, top = H;
+  for (const i of face) { sx += i % W; const y = i / W | 0; if (y > chin) chin = y; if (y < top) top = y; }
+  seen.fill(0);
+  const head = flood(face[0], k => k === 1 || k === 3 || k === 5);
+  const limit = chin + (chin - top) * .35;          // long hair may hang a little below the chin
+  let x0 = W, x1 = 0, y0 = H, y1 = 0;
+  const keep = head.filter(i => (i / W | 0) <= limit);
+  for (const i of keep) { const x = i % W, y = i / W | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  return { W, H, keep, chin, faceX: sx / face.length, box: [x0, y0, x1 - x0 + 1, y1 - y0 + 1] };
+}
+
+async function autoCut(c) {
+  const seg = await loadSegmenter();
+  let photo = c.img, found = findHead(seg, photo);
+  if (!found) return false;
+  // second pass on a close crop gives a much cleaner edge
+  const [x, y, w, h] = found.box, pad = Math.max(w, h) * .35;
+  const px = Math.max(0, x - pad), py = Math.max(0, y - pad);
+  const crop = blank(Math.round(Math.min(photo.width - px, w + pad * 2)), Math.round(Math.min(photo.height - py, h + pad * 2)));
+  crop.getContext("2d").drawImage(photo, -px, -py);
+  const close = findHead(seg, crop);
+  if (close) { photo = crop; found = close; }
+  const mask = blank(found.W, found.H), m = mask.getContext("2d");
+  const d = m.createImageData(found.W, found.H);
+  for (const i of found.keep) d.data[i * 4 + 3] = 255;
+  m.putImageData(d, 0, 0);
+  return makeHead(c, photo, mask, found.chin, found.faceX);
+}
+
+/* manual cut-out: draw around the head */
+let cutting = null;
+const CG = cutCanvas.getContext("2d");
+function paintCutter() {
+  const { c, pts, k } = cutting;
+  CG.drawImage(c.img, 0, 0, cutCanvas.width, cutCanvas.height);
+  if (!pts.length) return;
+  CG.strokeStyle = "#ffd21f"; CG.lineWidth = 3; CG.beginPath();
+  pts.forEach((p, n) => n ? CG.lineTo(p[0] * k, p[1] * k) : CG.moveTo(p[0] * k, p[1] * k));
+  if (!cutting.drawing) CG.closePath();
+  CG.stroke();
+}
+function openCutter(c, done) {
+  const k = Math.min((innerWidth - 40) / c.img.width, (innerHeight - 140) / c.img.height);
+  cutCanvas.width = c.img.width * k; cutCanvas.height = c.img.height * k;
+  cutting = { c, pts: [], k, done, drawing: false };
+  cutter.style.display = "block";
+  paintCutter();
+}
+const point = e => {
+  const r = cutCanvas.getBoundingClientRect();
+  return [(e.clientX - r.left) / cutting.k, (e.clientY - r.top) / cutting.k];
+};
+cutCanvas.onpointerdown = e => { cutting.drawing = true; cutting.pts = [point(e)]; cutCanvas.setPointerCapture(e.pointerId); };
+cutCanvas.onpointermove = e => { if (cutting.drawing) { cutting.pts.push(point(e)); paintCutter(); } };
+cutCanvas.onpointerup = () => { cutting.drawing = false; paintCutter(); };
+cutCancel.onclick = () => cutter.style.display = "none";
+cutOk.onclick = () => {
+  const { c, pts, done } = cutting;
+  if (pts.length < 3) return;
+  const mask = blank(c.img.width, c.img.height), m = mask.getContext("2d");
+  m.beginPath(); pts.forEach(p => m.lineTo(p[0], p[1])); m.fill();
+  const ys = pts.map(p => p[1]), xs = pts.map(p => p[0]);
+  if (makeHead(c, c.img, mask, Math.max(...ys), (Math.min(...xs) + Math.max(...xs)) / 2)) {
+    cutter.style.display = "none"; done();
+  }
+};
+
+function store(i) {
+  const c = chars[i];
+  try {
+    localStorage.setItem("khena2a" + i, JSON.stringify({ name: c.name, color: c.color, style: c.style, hat: c.hat,
+      face: c.custom ? { url: c.head.toDataURL(), chin: c.chin, cx: c.cx, skin: c.skin } : null }));
+  } catch (e) {}
+}
+
+[0, 2, 1].forEach(i => {               // referee card sits in the middle
+  const c = chars[i];
+  const el = document.createElement("div");
+  el.className = "card" + ["", " p2", " ref"][i];
+  el.innerHTML = `<h2>${TITLES[i]}</h2>
+    <canvas class="body" width="200" height="240"></canvas>
+    <div class="status">No photo yet</div>
+    <div class="row"><label class="file">Upload photo<input type="file" accept="image/*"></label>
+      <button class="alt hand" disabled>Cut by hand</button></div>
+    <div class="row looks">Outfit <input type="color" value="${c.color}">
+      <select class="style"><option value="track">Tracksuit</option><option value="tank">Tank top</option><option value="tee">T-shirt and jeans</option></select>
+      <select class="hat"><option value="none">No hat</option><option value="bucket">Bucket hat</option><option value="cap">Cap</option></select></div>
+    <div class="row"><input type="text" maxlength="14" value="${c.name}" placeholder="Name"></div>`;
+  cards.appendChild(el);
+  const $ = q => el.querySelector(q);
+  const file = $("input[type=file]"), color = $("input[type=color]"), name = $("input[type=text]");
+  const style = $(".style"), hat = $(".hat"), hand = $(".hand"), status = $(".status");
+  if (i === 2) $(".looks").style.display = "none";     // the referee keeps the striped shirt
+  style.value = c.style; hat.value = c.hat;
+  c.preview = $(".body").getContext("2d");
+  defaultHead(c, i);
+
+  const manualDone = () => { c.custom = true; status.textContent = "Face cut by hand."; store(i); };
+  file.onchange = () => {
+    const f = file.files[0];
+    file.value = "";
+    if (!f) return;
+    const im = new Image();
+    im.onerror = () => alert("This photo format is not supported. Try JPG or PNG.");
+    im.onload = async () => {
+      const k = Math.min(1, 1000 / Math.max(im.width, im.height));
+      const photo = blank(Math.round(im.width * k), Math.round(im.height * k));
+      photo.getContext("2d").drawImage(im, 0, 0, photo.width, photo.height);
+      URL.revokeObjectURL(im.src);
+      c.img = photo; hand.disabled = false;
+      status.textContent = "Cutting out the face...";
+      let ok = false, why = "No face found.";
+      try { ok = await autoCut(c); }
+      catch (e) { console.warn(e); why = "Automatic cut needs an internet connection."; }
+      if (c.img !== photo) return;
+      if (ok) { c.custom = true; status.textContent = "Face cut automatically. Not right? Cut by hand."; store(i); }
+      else { status.textContent = why + " Draw around it yourself."; openCutter(c, manualDone); }
+    };
+    im.src = URL.createObjectURL(f);
+  };
+  hand.onclick = () => openCutter(c, manualDone);
+  color.oninput = () => { c.color = color.value; store(i); };
+  style.onchange = () => { c.style = style.value; store(i); };
+  hat.onchange = () => { c.hat = hat.value; store(i); };
+  name.oninput = () => { c.name = name.value.trim() || TITLES[i]; store(i); };
+
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem("khena2a" + i)); } catch (e) {}
+  if (saved) {
+    for (const key of ["name", "color", "style", "hat"]) if (saved[key]) c[key] = saved[key];
+    name.value = c.name; color.value = c.color; style.value = c.style; hat.value = c.hat;
+    if (saved.face) {
+      const im = new Image();
+      im.onload = () => {
+        c.head = blank(im.width, im.height); c.head.getContext("2d").drawImage(im, 0, 0);
+        Object.assign(c, { chin: saved.face.chin, cx: saved.face.cx, skin: saved.face.skin, custom: true });
+        status.textContent = "Saved face loaded.";
+      };
+      im.src = saved.face.url;
+    }
+  }
+});
+
+/* ---------- sound ---------- */
+let ac = null, muted = false;
+function beep(freq, dur = .08, type = "square", vol = .08, slide = 0) {
+  if (muted || !ac) return;
+  const o = ac.createOscillator(), g = ac.createGain(), t = ac.currentTime;
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur);
+}
+
+/* ---------- game ---------- */
+const ctx = game.getContext("2d");
+const low = document.createElement("canvas"); low.width = 480; low.height = 270;
+const L = low.getContext("2d");
+const K = 1.5;                         // art pixels per world unit
+const FLOOR = 165, MINX = 25, MAXX = 295;
+
+const KEYS = [
+  { left: "KeyA", right: "KeyD", up: "KeyW", down: "KeyS", punch: "KeyF", kick: "KeyG", grab: "KeyR", special: "KeyH" },
+  { left: "ArrowLeft", right: "ArrowRight", up: "ArrowUp", down: "ArrowDown", punch: "KeyK", kick: "KeyL", grab: "KeyI", special: "KeyJ" }
+];
+const ATTACKS = {
+  punch:   { start: 6,  active: 4, end: 11, range: 47, dmg: 6,   push: 3 },
+  kick:    { start: 11, active: 5, end: 17, range: 56, dmg: 10, push: 5 },
+  grab:    { start: 7,  active: 3, end: 22, range: 42, dmg: 15, push: 0 },
+  special: { start: 18, active: 1, end: 22, range: 0,  dmg: 20, push: 6 }
+};
+
+const held = new Set(), pressed = new Set();
+let running = false, paused = false, vsCpu = false;
+let F, ref, shots, sparks, phase, timer, clock, round, count, mash, banner, shake;
+
+addEventListener("keydown", e => {
+  if (!running) return;
+  if (/^(Arrow|Space|Key|Enter)/.test(e.code)) e.preventDefault();
+  if (e.repeat) return;
+  held.add(e.code); pressed.add(e.code);
+  if (e.code === "KeyP") paused = !paused;
+  if (e.code === "KeyM") muted = !muted;
+  if (phase === "matchover" && timer > 40 && e.code === "Enter") newMatch();
+});
+addEventListener("keyup", e => held.delete(e.code));
+addEventListener("blur", () => held.clear());
+
+function fighter(i, wins) {
+  return { i, c: chars[i], x: i ? 230 : 90, y: 0, vx: 0, vy: 0, face: i ? -1 : 1,
+    hp: 100, meter: wins ? wins.meter : 0, wins: 0, state: "idle", t: 0, hit: false,
+    block: false, kicked: false };
+}
+function newMatch() { round = 0; F = [fighter(0), fighter(1)]; newRound(); }
+function newRound() {
+  F = F.map((f, i) => Object.assign(fighter(i, f), { wins: f.wins }));
+  ref = { x: 160, face: 1, arm: 0 };
+  shots = []; sparks = []; shake = 0;
+  round++; phase = "intro"; timer = 0; clock = 60 * 60;
+  banner = "ROUND " + round;
+}
+function set(f, state) { f.state = state; f.t = 0; f.hit = false; }
+
+function cpuInput(f, o) {
+  const d = Math.abs(o.x - f.x), toward = o.x > f.x ? "right" : "left", away = o.x > f.x ? "left" : "right";
+  const k = {}, p = {};
+  f.think = (f.think || 0) - 1;
+  if (f.think <= 0) {
+    f.think = 12 + Math.random() * 18 | 0;
+    const r = Math.random();
+    f.plan = d > 55 ? (r < .75 ? toward : r < .85 ? "jump" : "wait")
+           : r < .3 ? "punch" : r < .5 ? "kick" : r < .62 ? "grab" : r < .82 ? away : "wait";
+    if (f.meter >= 100 && d > 80) f.plan = "special";
+    if (["punch", "kick", "grab", "special"].includes(f.plan)) p[f.plan] = true;
+    if (f.plan === "jump") p.up = true;
+  }
+  if (f.plan === "left" || f.plan === "right") k[f.plan] = true;
+  return [k, p];
+}
+function inputs(f, o) {
+  if (vsCpu && f.i === 1) return cpuInput(f, o);
+  const k = {}, p = {};
+  for (const [name, code] of Object.entries(KEYS[f.i])) { k[name] = held.has(code); p[name] = pressed.has(code); }
+  return [k, p];
+}
+
+function control(f, o) {
+  const [k, p] = inputs(f, o);
+  f.t++;
+  const free = ["idle", "walk", "crouch"].includes(f.state);
+  f.block = false;
+  if (free) {
+    f.face = o.x >= f.x ? 1 : -1;
+    f.vx = 0;
+    if (p.special && f.meter >= 100) { f.meter = 0; set(f, "special"); beep(200, .4, "sawtooth", .1, 700); }
+    else if (p.grab) set(f, "grab");
+    else if (p.punch) { set(f, "punch"); beep(180, .05, "triangle"); }
+    else if (p.kick) { set(f, "kick"); beep(140, .07, "triangle"); }
+    else if (p.up) { f.vy = 8.2; f.vx = ((k.right ? 1 : 0) - (k.left ? 1 : 0)) * 2.6; set(f, "jump"); }
+    else if (k.down) { if (f.state !== "crouch") set(f, "crouch"); f.block = true; }
+    else {
+      const dir = (k.right ? 1 : 0) - (k.left ? 1 : 0);
+      f.vx = dir * (dir === f.face ? 2.1 : 1.6);
+      f.block = dir === -f.face;
+      const s = dir ? "walk" : "idle";
+      if (f.state !== s) set(f, s);
+    }
+  } else if (f.state === "jump" || f.state === "airkick") {
+    if (f.state === "jump" && (p.kick || p.punch)) set(f, "airkick");
+  } else if (ATTACKS[f.state]) {
+    const a = ATTACKS[f.state];
+    f.vx = 0;
+    if (f.state === "special" && f.t === a.start)
+      shots.push({ x: f.x + f.face * 26, y: FLOOR - 48, vx: f.face * 5, owner: f.i });
+    if (f.t >= a.start + a.active + a.end) set(f, "idle");
+  } else if (f.state === "hit") {
+    f.vx *= .85;
+    if (f.t > 16) set(f, "idle");
+  } else if (f.state === "thrown") {
+    if (f.y <= 0 && f.t > 4) { shake = 10; beep(60, .25, "sawtooth", .15); set(f, "floored"); f.vx = 0; }
+  } else if (f.state === "floored") {
+    f.vx *= .8;
+    if (f.t > 38) set(f, "idle");
+  }
+}
+
+function physics(f) {
+  f.x = Math.max(MINX, Math.min(MAXX, f.x + f.vx));
+  // keep a fighter who is flat on the mat fully on screen
+  if (f.state === "floored" || f.state === "ko") f.x = f.face > 0 ? Math.max(75, f.x) : Math.min(245, f.x);
+  if (f.y > 0 || f.vy > 0) {
+    f.y += f.vy; f.vy -= .5;
+    if (f.y <= 0) { f.y = 0; f.vy = 0; if (f.state === "jump" || f.state === "airkick") { f.vx = 0; set(f, "idle"); } }
+  }
+}
+
+function spark(x, y, color) {
+  for (let i = 0; i < 10; i++) sparks.push({ x, y, vx: Math.random() * 6 - 3, vy: Math.random() * 6 - 3, t: 14, color });
+}
+
+function damage(o, a, dir, blocked) {
+  const dmg = blocked ? Math.ceil(a.dmg * .15) : a.dmg;
+  o.hp = Math.max(0, o.hp - dmg);
+  const att = F[1 - o.i];
+  att.meter = Math.min(100, att.meter + a.dmg * 2.2);
+  o.meter = Math.min(100, o.meter + a.dmg);
+  o.vx = dir * (blocked ? 1.5 : a.push);
+  spark(o.x - dir * 10, FLOOR - o.y - 55, blocked ? "#9fdcff" : "#ffd21f");
+  beep(blocked ? 400 : 100, .12, blocked ? "square" : "sawtooth", .12, -60);
+  if (!blocked) { shake = 5; if (o.state !== "thrown") set(o, "hit"); }
+}
+
+function attacks(f, o) {
+  if (f.hit || ["thrown", "floored"].includes(o.state)) return;
+  const dist = (o.x - f.x) * f.face;
+  if (f.state === "airkick") {
+    if (dist > -10 && dist < 42 && Math.abs(f.y - o.y) < 60) {
+      f.hit = true; damage(o, { dmg: 9, push: 4 }, f.face, o.block && o.state !== "crouch");
+    }
+    return;
+  }
+  const a = ATTACKS[f.state];
+  if (!a || !a.range || f.t < a.start || f.t >= a.start + a.active) return;
+  if (dist < 0 || dist > a.range || o.y > 40) return;
+  if (f.state === "punch" && o.state === "crouch") return;     // ducked under it
+  f.hit = true;
+  if (f.state === "grab") {
+    if (o.y > 0) return;
+    damage(o, a, f.face, false);
+    set(o, "thrown"); o.vy = 7; o.vx = -f.face * 3;           // suplex: over the shoulder
+    o.x = f.x;
+  } else damage(o, a, f.face, o.block);
+}
+
+function updateShots() {
+  for (const s of shots) {
+    s.x += s.vx;
+    const o = F[1 - s.owner];
+    if (Math.abs(s.x - o.x) < 18 && o.y < 38 && !["thrown", "floored"].includes(o.state)) {
+      damage(o, ATTACKS.special, Math.sign(s.vx), o.block);
+      s.dead = true;
+    }
+    if (s.x < 0 || s.x > 320) s.dead = true;
+  }
+  shots = shots.filter(s => !s.dead);
+}
+
+function knockdown(f) {
+  set(f, "ko"); f.vx = 0; shots = [];
+  phase = "count"; timer = 0; count = 0; mash = 0;
+  banner = "";
+}
+function endRound(w) {
+  phase = "roundover"; timer = 0; ref.arm = 0;
+  if (w === null) { banner = "DRAW!"; return; }
+  F[w].wins++;
+  set(F[w], "win");
+  banner = F[w].c.name + " WINS THE ROUND!";
+  beep(520, .15); setTimeout(() => beep(660, .15), 150); setTimeout(() => beep(880, .3), 300);
+}
+
+function update() {
+  timer++;
+  if (shake > 0) shake--;
+  sparks.forEach(s => { s.x += s.vx; s.y += s.vy; s.t--; });
+  sparks = sparks.filter(s => s.t > 0);
+
+  const [a, b] = F;
+  if (phase === "intro") {
+    if (timer === 60) { banner = "FIGHT!"; beep(700, .3); }
+    if (timer > 105) { phase = "fight"; banner = ""; }
+  } else if (phase === "fight") {
+    control(a, b); control(b, a);
+    physics(a); physics(b);
+    attacks(a, b); attacks(b, a);
+    updateShots();
+    // bodies do not overlap on the ground
+    const gap = b.x - a.x;
+    if (Math.abs(gap) < 30 && a.y < 40 && b.y < 40 && ![a.state, b.state].includes("thrown") && ![a.state, b.state].includes("floored")) {
+      const push = (30 - Math.abs(gap)) / 2, s = gap >= 0 ? 1 : -1;
+      a.x = Math.max(MINX, a.x - s * push); b.x = Math.min(MAXX, Math.max(MINX, b.x + s * push));
+    }
+    clock--;
+    const down = F.find(f => f.hp <= 0 && f.y <= 0);
+    if (down) knockdown(down);
+    else if (clock <= 0) endRound(a.hp === b.hp ? null : a.hp > b.hp ? 0 : 1);
+  } else if (phase === "count") {
+    const down = F.find(f => f.state === "ko"), up = F[1 - down.i];
+    physics(down); physics(up);
+    if (up.y <= 0 && up.state !== "idle") { set(up, "idle"); up.vx = 0; }
+    up.t++;
+    const cpu = vsCpu && down.i === 1;
+    if (!down.kicked) {
+      if (!cpu && pressed.has(KEYS[down.i].punch)) mash++;
+      if (cpu && timer % 14 === 0 && Math.random() < .65) mash++;
+    }
+    if (timer > 40 && (timer - 40) % 55 === 0) {
+      count++; ref.arm = 20; banner = ["", "ONE!", "TWO!", "THREE!"][count];
+      beep(300 + count * 80, .2);
+    }
+    if (mash >= 10 && count < 3) {
+      down.kicked = true; down.hp = 25; set(down, "idle"); down.vx = 0;
+      up.x = Math.max(MINX, Math.min(MAXX, down.x + (up.x > down.x ? 70 : -70)));
+      phase = "intro"; timer = 60; banner = "KICK OUT!"; beep(900, .3);
+    } else if (count >= 3 && (timer - 40) % 55 === 40) endRound(up.i);
+  } else if (phase === "roundover") {
+    F.forEach(f => { f.t++; physics(f); if (f.y <= 0 && ["jump", "airkick"].includes(f.state)) set(f, "idle"); });
+    if (timer > 150) {
+      const champ = F.find(f => f.wins >= 2);
+      if (champ) { phase = "matchover"; timer = 0; banner = "CHAMPION: " + champ.c.name; }
+      else newRound();
+    }
+  } else F.forEach(f => f.t++);
+
+  // referee keeps near the action
+  if (ref.arm > 0) ref.arm--;
+  const mid = (a.x + b.x) / 2, reach = Math.abs(a.x - b.x) / 2 + 55;
+  let target = mid < 160 ? mid + reach : mid - reach;
+  const ko = F.find(f => f.state === "ko");
+  if (ko) target = ko.x + (ko.x < 160 ? 34 : -34);
+  const dx = target - ref.x;
+  if (Math.abs(dx) > 3) ref.x += Math.sign(dx) * Math.min(1.4, Math.abs(dx));
+  ref.face = (ko ? ko.x : a.x) >= ref.x ? 1 : -1;
+  pressed.clear();
+}
+
+/* ---------- drawing ---------- */
+const INK = "#1a0b22";
+function rgb(c) {
+  if (c[0] === "#") return [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+  return c.match(/\d+/g).map(Number);
+}
+// k < 0 darkens, k > 0 lightens
+const shade = (c, k) => `rgb(${rgb(c).map(v => Math.round(k < 0 ? v * (1 + k) : v + (255 - v) * k)).join(",")})`;
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+const add = (p, x, y) => [p[0] + x, p[1] + y];
+
+function capsule(g, a, b, ra, rb) {
+  const ang = Math.atan2(b[1] - a[1], b[0] - a[0]), d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  g.beginPath();
+  if (d <= Math.abs(ra - rb) + .01) { g.arc(a[0], a[1], Math.max(ra, rb), 0, 7); return; }
+  const off = Math.acos((ra - rb) / d);
+  g.arc(a[0], a[1], ra, ang + off, ang - off + Math.PI * 2);
+  g.arc(b[0], b[1], rb, ang - off, ang + off);
+  g.closePath();
+}
+// a filled, cel-shaded body part
+function part(g, a, b, ra, rb, color) {
+  capsule(g, a, b, ra, rb);
+  g.fillStyle = shade(color, -.38); g.fill();
+  g.save(); g.clip();
+  g.fillStyle = color;
+  capsule(g, add(a, 1.6, -1.6), add(b, 1.6, -1.6), ra * .92, rb * .92); g.fill();
+  g.fillStyle = shade(color, .22);
+  capsule(g, add(a, ra * .35, -ra * .35), add(b, rb * .35, -rb * .35), ra * .3, rb * .3); g.fill();
+  g.restore();
+  capsule(g, a, b, ra, rb);
+  g.strokeStyle = INK; g.lineWidth = .8; g.stroke();
+}
+function poly(g, pts, color, edge = true) {
+  g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.closePath();
+  g.fillStyle = color; g.fill();
+  if (edge) { g.strokeStyle = INK; g.lineWidth = .8; g.stroke(); }
+}
+function line(g, pts, color, w) {
+  g.strokeStyle = color; g.lineWidth = w; g.beginPath();
+  pts.forEach((p, i) => i ? g.lineTo(...p) : g.moveTo(...p)); g.stroke();
+}
+
+function leg(g, hip, knee, foot, pants, stripe) {
+  const ankle = add(foot, 0, -5);
+  part(g, hip, knee, 8, 6, pants);
+  part(g, knee, ankle, 6.2, 4.6, pants);
+  if (stripe) line(g, [add(hip, -2, 1), add(knee, -2, 0), add(ankle, -1.5, -1)], "#f2f2f2", 1.6);
+  part(g, add(foot, -3, -3.5), add(foot, 8, -2.8), 4.8, 3.4, "#e9ecf5");
+  line(g, [add(foot, -7, -.3), add(foot, 11, -.3)], "#4a6bd6", 1.8);
+  line(g, [add(foot, 0, -6), add(foot, 4, -4)], "#4a6bd6", 1.3);
+}
+function arm(g, sh, el, hand, c, front) {
+  const skin = front ? c.skin : shade(c.skin, -.15), cloth = front ? c.color : shade(c.color, -.2);
+  if (c.style === "track") {
+    part(g, sh, el, 6.4, 5, cloth); part(g, el, mix(el, hand, .8), 5, 3.8, cloth);
+    line(g, [add(sh, 0, -3), add(el, 0, -2), add(mix(el, hand, .75), 0, -1.5)], "#f2f2f2", 1.3);
+  } else {
+    part(g, sh, el, c.style === "tank" ? 6.8 : 5.6, c.style === "tank" ? 4.6 : 4, skin);
+    if (c.style === "tank") part(g, mix(sh, el, .35), mix(sh, el, .62), 6, 5.2, skin);     // biceps
+    part(g, el, hand, 4.8, 3.2, skin);
+    if (c.style === "tee") part(g, sh, mix(sh, el, .55), 6.6, 5.4, cloth);
+  }
+  part(g, mix(el, hand, .9), add(hand, 1, 0), 4.2, 5, skin);                                 // fist
+  line(g, [add(hand, 1.5, -2.5), add(hand, 4.5, -2)], shade(skin, -.45), .8);
+  line(g, [add(hand, 1.8, .5), add(hand, 5, .8)], shade(skin, -.45), .8);
+}
+
+function torso(g, neck, hip, c) {
+  const at = (t, dx) => add(mix(neck, hip, t), dx, 0);
+  const shape = [at(0, -5), at(.1, -13), at(.42, -12), at(.82, -8), at(1.05, -9),
+    at(1.05, 9), at(.82, 8), at(.4, 12), at(.14, 13), at(0, 6)];
+  const base = c.style === "tank" ? c.skin : c.color;
+  poly(g, shape, base);
+  poly(g, [at(.1, -13), at(.42, -12), at(.82, -8), at(1.05, -9), at(1.05, -3), at(.45, -5)], shade(base, -.3), false);
+  if (c.style === "tank") {
+    poly(g, [at(.02, -7), at(.3, -6), at(.4, 0), at(.28, 7), at(.02, 5), at(.02, 8), at(.4, 12), at(.82, 8),
+      at(1.05, 9), at(1.05, -9), at(.82, -8), at(.42, -11), at(.02, -9)], c.color);
+    poly(g, [at(.42, -11), at(.82, -8), at(1.05, -9), at(1.05, -2), at(.45, -4)], shade(c.color, -.3), false);
+    line(g, [at(.45, -1), at(.5, 6), at(.45, 11)], shade(c.color, -.3), 1.2);
+    line(g, [at(.03, -5), at(.28, 1), at(.03, 5)], "#ffd94a", 1.4);
+  } else if (c.style === "track") {
+    line(g, [at(.05, 2), at(1, 1)], "#f2f2f2", 1.3);
+    line(g, [at(.14, -10), at(.45, -9), at(.95, -6)], "#f2f2f2", 1.6);
+    poly(g, [at(-.06, -5), at(.14, 1), at(-.06, 7), at(.02, 1)], shade(c.color, .4));
+    line(g, [at(.62, 4), at(.72, 9)], shade(c.color, -.45), 1);
+  } else {
+    line(g, [at(.03, -4), at(.13, 1), at(.03, 5)], shade(c.color, -.45), 1.6);
+    line(g, [at(.45, 0), at(.5, 7), at(.44, 11)], shade(c.color, -.3), 1.2);
+  }
+}
+
+function headgear(g, h, c) {
+  if (c.hat === "bucket") {
+    poly(g, [add(h, -12, -12), add(h, -9, -24), add(h, 8, -24), add(h, 12, -12)], "#dfe0ea");
+    poly(g, [add(h, -12, -16), add(h, 11, -16), add(h, 12, -12), add(h, -12, -12)], shade(c.color, -.1));
+    poly(g, [add(h, -19, -7), add(h, -13, -13), add(h, 13, -13), add(h, 20, -8), add(h, 12, -10), add(h, -12, -10)], "#c3c4d4");
+  } else if (c.hat === "cap") {
+    poly(g, [add(h, -15, -9), add(h, -13, -19), add(h, -5, -23), add(h, 7, -22), add(h, 14, -16), add(h, 15, -11)], c.color);
+    poly(g, [add(h, 8, -12), add(h, 24, -10), add(h, 22, -7), add(h, 8, -9)], shade(c.color, -.35));
+  }
+}
+
+// every character is painted small, hardened to pure pixels and outlined
+const SW = 300, SH = 260, OX = 150, OY = 200;
+const spr = document.createElement("canvas"); spr.width = SW; spr.height = SH;
+const S = spr.getContext("2d", { willReadFrequently: true });
+const solid = new Uint8Array(SW * SH);
+function sprite(paint) {
+  S.setTransform(1, 0, 0, 1, 0, 0);
+  S.clearRect(0, 0, SW, SH);
+  S.save(); S.translate(OX, OY); S.scale(K, K); S.lineJoin = S.lineCap = "round";
+  paint(S);
+  S.restore();
+  const d = S.getImageData(0, 0, SW, SH), p = d.data;
+  for (let i = 0; i < solid.length; i++) solid[i] = p[i * 4 + 3] > 110 ? 1 : 0;
+  for (let i = 0; i < solid.length; i++) {
+    const k = i * 4;
+    if (solid[i]) p[k + 3] = 255;
+    else if (solid[i - 1] || solid[i + 1] || solid[i - SW] || solid[i + SW]) { p[k] = 18; p[k + 1] = 6; p[k + 2] = 30; p[k + 3] = 255; }
+    else p[k + 3] = 0;
+  }
+  S.putImageData(d, 0, 0);
+  return spr;
+}
+
+// poses in local space: origin at the feet, +x = forward, -y = up
+function pose(f) {
+  const t = f.t, b = Math.sin(t / 9) * 1.2;
+  const P = { hip: [0, -34], neck: [3, -62 + b], head: [4, -77 + b],
+    lf: [-14, 0], lk: [-10, -17], rf: [13, 0], rk: [11, -17],
+    le: [-2, -47 + b], lh: [12, -55 + b], re: [12, -46 + b], rh: [21, -58 + b] };
+  const a = ATTACKS[f.state];
+  const ext = a ? (t < a.start ? t / a.start * .3 : t < a.start + a.active + 5 ? 1 : .3) : 0;
+  if (f.state === "walk") {
+    const s = Math.sin(t / 5) * 10;
+    P.lf = [-8 + s, -Math.max(0, s) * .4]; P.rf = [7 - s, -Math.max(0, -s) * .4];
+    P.lk = [-5 + s * .6, -17]; P.rk = [8 - s * .6, -17];
+  } else if (f.state === "crouch") {
+    Object.assign(P, { hip: [-4, -20], neck: [3, -43], head: [5, -58], lk: [-17, -14], rk: [15, -18],
+      le: [4, -27], lh: [15, -40], re: [15, -28], rh: [20, -43] });
+  } else if (f.state === "jump" || f.state === "airkick") {
+    Object.assign(P, { lf: [-14, -14], lk: [-4, -22], rf: [8, -12], rk: [17, -28] });
+    if (f.state === "airkick") Object.assign(P, { rk: [18, -26], rf: [38, -18], neck: [-5, -61], head: [-7, -76] });
+  } else if (f.state === "punch") {
+    P.re = [14 + 12 * ext, -57]; P.rh = [20 + 22 * ext, -59];
+    P.neck = [3 + 5 * ext, -62]; P.head = [4 + 6 * ext, -77];
+  } else if (f.state === "kick") {
+    P.rk = [12 + 12 * ext, -17 - 20 * ext]; P.rf = [13 + 33 * ext, -38 * ext];
+    P.neck = [3 - 9 * ext, -61]; P.head = [4 - 11 * ext, -76];
+  } else if (f.state === "grab") {
+    P.le = [12, -54]; P.lh = [14 + 16 * ext, -52]; P.re = [17, -60]; P.rh = [20 + 16 * ext, -58];
+  } else if (f.state === "special") {
+    P.le = [8, -49]; P.lh = [14 + 12 * ext, -50]; P.re = [14, -52]; P.rh = [16 + 13 * ext, -53];
+  } else if (f.state === "hit") {
+    Object.assign(P, { neck: [-8, -59], head: [-12, -73], le: [-14, -48], lh: [-6, -36], re: [4, -45], rh: [14, -38] });
+  } else if (f.state === "win") {
+    const w = Math.abs(Math.sin(t / 8)) * 6;
+    Object.assign(P, { le: [-17, -68], lh: [-15, -88 - w], re: [20, -68], rh: [20, -88 - w] });
+  }
+  return P;
+}
+
+function paintFighter(g, f) {
+  const lying = ["ko", "floored", "thrown"].includes(f.state);
+  const P = pose(lying ? { state: "idle", t: 0 } : f);
+  const c = f.c;
+  const pants = c.style === "track" ? shade(c.color, -.15) : c.style === "tank" ? "#3d4368" : "#33599c";
+  if (lying) {
+    if (f.state === "thrown") { g.translate(0, -35); g.rotate(-f.face * f.t * .16); g.translate(0, 35); }
+    else { g.translate(f.face * 38, -11); g.rotate(-f.face * Math.PI / 2); }
+  }
+  g.scale(f.face, 1);
+  const back = add(P.neck, -9, 7), front = add(P.neck, 8, 8);
+  arm(g, back, P.le, P.lh, c, false);
+  leg(g, add(P.hip, -4, 0), P.lk, P.lf, shade(pants, -.2), c.style === "track");
+  part(g, add(P.hip, -4, -1), add(P.hip, 4, -1), 8, 8, pants);
+  part(g, add(P.neck, 0, 3), add(P.head, 0, 12), 6, 5.5, shade(c.skin, -.12));
+  torso(g, P.neck, add(P.hip, 0, -3), c);
+  leg(g, add(P.hip, 4, 0), P.rk, P.rf, pants, c.style === "track");
+  line(g, [add(P.hip, -9, -4), add(P.hip, 9, -4)], c.style === "track" ? shade(c.color, -.5) : "#2a1830", 3);
+  if (c.style !== "track") line(g, [add(P.hip, 3, -4), add(P.hip, 7, -4)], "#ffd21f", 3);
+  // head from the photo, one image pixel per art pixel, anchored at the chin
+  g.imageSmoothingEnabled = false;
+  g.drawImage(c.head, P.head[0] - c.cx / K, P.head[1] + 17 - c.chin / K, c.head.width / K, c.head.height / K);
+  headgear(g, add(P.head, 0, -2), c);
+  arm(g, front, P.re, P.rh, c, true);
+}
+
+function drawFighter(g, f) {
+  g.drawImage(sprite(s => paintFighter(s, f)), Math.round(f.x * K) - OX, Math.round((FLOOR - f.y) * K) - OY);
+}
+
+function paintRef(g, r) {
+  const { phase, moving } = r;
+  const skin = chars[2].skin, black = "#34323f";
+  g.scale(r.face * .86, .86);
+  const arm_ = (a, b, c) => { part(g, a, b, 5.4, 4, "#eeeef2"); part(g, b, c, 3.8, 3, skin); part(g, c, c, 4, 4, skin); };
+  arm_([-7, -56], [-13, -43], [-7, -33]);
+  [[-4, -7 - moving], [4, 9 + moving]].forEach(([h, f]) => {
+    part(g, [h, -33], [(h + f) / 2, -17], 6.5, 5, black); part(g, [(h + f) / 2, -17], [f, -5], 5, 4, black);
+    part(g, [f - 2, -3], [f + 6, -3], 4, 3, "#17151c");
+  });
+  const body = [[-11, -59], [11, -59], [9, -32], [-9, -32]];
+  poly(g, body, "#f4f4f6");
+  g.fillStyle = "#26242e";
+  for (let x = -8; x <= 6; x += 5) g.fillRect(x, -59, 2.4, 27);
+  line(g, [[-9, -32], [9, -32]], "#17151c", 4);
+  poly(g, [[-4, -61], [0, -58], [4, -61], [4, -55], [0, -58], [-4, -55]], "#d63b4c");
+  part(g, [1, -64], [1, -60], 5, 5, skin);
+  const rc = chars[2];
+  g.imageSmoothingEnabled = false;
+  g.drawImage(rc.head, 1 - rc.cx / K, -61 - rc.chin / K, rc.head.width / K, rc.head.height / K);
+  const up = r.arm > 8;
+  if (phase === "roundover" || phase === "matchover") arm_([7, -56], [16, -68], [18, -85]);
+  else if (phase === "count") arm_([7, -56], [19, up ? -64 : -37], [29, up ? -75 : -17]);
+  else arm_([7, -56], [13, -43], [21, -50]);
+}
+function drawRef(g) {
+  const state = { phase, face: ref.face, arm: ref.arm, moving: phase === "fight" ? Math.sin(timer / 7) * 3 : 0 };
+  g.drawImage(sprite(s => paintRef(s, state)), Math.round(ref.x * K) - OX, Math.round((FLOOR - 18) * K) - OY);
+}
+
+function drawArena(g) {
+  const sky = g.createLinearGradient(0, 0, 0, 170);
+  sky.addColorStop(0, "#150a2e"); sky.addColorStop(1, "#5b2a78");
+  g.fillStyle = sky; g.fillRect(-10, -10, 500, 290);
+  for (let i = 0; i < 40; i++) { g.fillStyle = "#cfc6ff"; g.fillRect(i * 97 % 480, i * 53 % 80, 1, 1); }
+  for (let i = 0; i < 11; i++) {
+    const h = 55 + (i * 37 % 60), x = i * 45 - 5;
+    g.fillStyle = "#2b1550"; g.fillRect(x, 170 - h, 41, h);
+    for (let yy = 176 - h; yy < 150; yy += 11)
+      for (let xx = x + 5; xx < x + 36; xx += 10) {
+        g.fillStyle = (xx * 7 + yy * 3) % 5 < 2 ? "#ffb347" : "#3d2366";
+        g.fillRect(xx, yy, 4, 5);
+      }
+  }
+  // crowd
+  for (let i = 0; i < 60; i++) {
+    const x = i * 8.3, y = 160 + (i % 3) * 5 + (Math.sin((timer + i * 13) / 8) > .8 ? -2 : 0);
+    g.fillStyle = ["#1c0d33", "#26123f", "#32184f"][i % 3];
+    g.beginPath(); g.arc(x, y, 6, 0, 7); g.fill(); g.fillRect(x - 7, y + 4, 14, 16);
+  }
+  // ring
+  g.fillStyle = "#7d68b8"; g.fillRect(0, 190, 480, 62);
+  g.fillStyle = "#a995dd"; g.fillRect(0, 190, 480, 3);
+  g.fillStyle = "#a3245c"; g.fillRect(0, 252, 480, 18);
+  [["#ff4d5e", 138], ["#f4f4f4", 154], ["#46c8ff", 170]].forEach(([c, y]) => { g.fillStyle = c; g.fillRect(12, y, 456, 2); });
+  g.fillStyle = "#ddd"; g.fillRect(10, 132, 5, 60); g.fillRect(465, 132, 5, 60);
+}
+
+function text(str, x, y, size, color, align = "center") {
+  ctx.font = `bold ${size}px Tahoma, sans-serif`;
+  ctx.textAlign = align; ctx.direction = "ltr";
+  ctx.lineWidth = size / 6 + 2; ctx.strokeStyle = "#12061f"; ctx.lineJoin = "round";
+  ctx.strokeText(str, x, y);
+  ctx.fillStyle = color; ctx.fillText(str, x, y);
+}
+
+function hud() {
+  F.forEach((f, i) => {
+    const x = i ? 540 : 30;
+    ctx.fillStyle = "#12061f"; ctx.fillRect(x - 4, 22, 398, 32); ctx.fillRect(x - 4, 60, 208 , 16);
+    ctx.fillStyle = "#5a1733"; ctx.fillRect(x, 26, 390, 24);
+    const w = 390 * f.hp / 100;
+    ctx.fillStyle = f.hp > 30 ? "#7df0c0" : "#ff4d5e";
+    ctx.fillRect(i ? x : x + 390 - w, 26, w, 24);
+    ctx.fillStyle = f.meter >= 100 ? (timer % 20 < 10 ? "#fff" : "#ffd21f") : "#b06cff";
+    ctx.fillRect(x, 64, 2 * f.meter, 8);
+    text(f.c.name, i ? 925 : 35, 98, 24, i ? "#46c8ff" : "#ff4d5e", i ? "right" : "left");
+    for (let n = 0; n < 2; n++) {
+      ctx.fillStyle = n < f.wins ? "#ffd21f" : "#3d2366";
+      ctx.beginPath(); ctx.arc(i ? 560 + n * 26 : 400 - n * 26, 90, 9, 0, 7); ctx.fill();
+    }
+  });
+  text(String(Math.ceil(Math.max(0, clock) / 60)), 480, 52, 38, "#ffd21f");
+}
+
+function draw() {
+  L.save();
+  if (shake) L.translate(Math.random() * 4 - 2, Math.random() * 4 - 2);
+  drawArena(L);
+  drawRef(L);
+  L.fillStyle = "rgba(0,0,0,.3)";
+  for (const f of F) { L.beginPath(); L.ellipse(f.x * K, FLOOR * K + 1, 32, 6, 0, 0, 7); L.fill(); }
+  // whoever is attacking is drawn on top
+  [...F].sort((p, q) => (ATTACKS[p.state] ? 1 : 0) - (ATTACKS[q.state] ? 1 : 0)).forEach(f => drawFighter(L, f));
+  for (const s of shots) {
+    const h = F[s.owner].c.head;
+    L.fillStyle = "#ffd21f"; L.beginPath(); L.arc(s.x * K, s.y * K, 20 + Math.sin(timer) * 3, 0, 7); L.fill();
+    L.drawImage(h, s.x * K - h.width / 4, s.y * K - h.height / 4, h.width / 2, h.height / 2);
+  }
+  for (const s of sparks) { L.fillStyle = s.color; L.fillRect(s.x * K, s.y * K, 4, 4); }
+  L.restore();
+
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(low, 0, 0, 960, 540);
+  hud();
+  // name tags float above each head
+  const tag = (name, x, h, color, size) =>
+    text(name, Math.max(60, Math.min(900, x * K * 2)), Math.max(118, h * K * 2), size, color);
+  tag(chars[2].name, ref.x, FLOOR - 18 - 93, "#ffd21f", 16);
+  F.forEach((f, i) => tag(f.c.name, f.x, FLOOR - f.y - (["ko", "floored"].includes(f.state) ? 40 : f.state === "crouch" ? 90 : 110),
+    i ? "#46c8ff" : "#ff4d5e", 22));
+  if (banner) text(banner, 480, 104, 44, "#ffd21f");
+  if (phase === "count") {
+    const down = F.find(f => f.state === "ko");
+    if (down && !down.kicked && !(vsCpu && down.i === 1)) {
+      text(`${down.c.name}: MASH ${down.i ? "K" : "F"}!`, 480, 136, 24, "#fff");
+      ctx.fillStyle = "#12061f"; ctx.fillRect(376, 144, 208, 14);
+      ctx.fillStyle = "#7df0c0"; ctx.fillRect(380, 147, 20 * Math.min(10, mash), 8);
+    }
+  }
+  if (phase === "matchover") text("Press ENTER for a rematch", 480, 140, 26, "#fff");
+  if (paused) {
+    ctx.fillStyle = "rgba(10,0,25,.6)"; ctx.fillRect(0, 0, 960, 540);
+    text("PAUSED (P)", 480, 270, 48, "#fff");
+  }
+}
+
+let last = 0, acc = 0, raf = 0;
+function loop(now) {
+  if (!running) return;
+  acc += Math.min(100, now - last); last = now;
+  while (acc >= 1000 / 60) {
+    if (!paused) update(); else pressed.clear();
+    acc -= 1000 / 60;
+  }
+  draw();
+  raf = requestAnimationFrame(loop);
+}
+
+function start(cpu) {
+  vsCpu = cpu;
+  try { ac = ac || new AudioContext(); ac.resume(); } catch (e) {}
+  setup.style.display = "none"; stage.style.display = "block";
+  document.activeElement.blur();
+  running = true; paused = false; held.clear(); pressed.clear();
+  newMatch();
+  last = performance.now(); acc = 0;
+  cancelAnimationFrame(raf); raf = requestAnimationFrame(loop);
+}
+let idleT = 0;
+(function previews() {
+  if (!running) {
+    idleT++;
+    chars.forEach((c, i) => {
+      if (!c.head.width) return;
+      c.preview.clearRect(0, 0, 200, 240);
+      const paint = i === 2 ? g => paintRef(g, { phase: "fight", face: 1, arm: 0, moving: 0 })
+                            : g => paintFighter(g, { c, state: "idle", t: idleT, face: 1 });
+      c.preview.imageSmoothingEnabled = false;
+      c.preview.drawImage(sprite(paint), OX - 68, OY - 163, 144, 173, 0, 0, 200, 240);
+    });
+  }
+  requestAnimationFrame(previews);
+})();
+play2.onclick = () => start(false);
+play1.onclick = () => start(true);
+back.onclick = () => { running = false; setup.style.display = "block"; stage.style.display = "none"; };
+</script>
+</body>
+</html>
