@@ -285,6 +285,9 @@ function store(i) {
     <div class="status">No photo yet</div>
     <div class="row"><label class="file">Upload photo<input type="file" accept="image/*"></label>
       <button class="alt hand" disabled>Cut by hand</button></div>
+    <div class="row"><label class="file">Add sound<input type="file" class="snd" accept="audio/*"></label>
+      <button class="alt play" title="Play sound">&#9654;</button><button class="alt del" title="Remove sound">&#10005;</button></div>
+    <div class="status sndinfo"></div>
     <div class="row looks">Outfit <input type="color" value="${c.color}">
       <select class="style"><option value="track">Tracksuit</option><option value="tank">Tank top</option><option value="tee">T-shirt and jeans</option></select>
       <select class="hat"><option value="none">No hat</option><option value="bucket">Bucket hat</option><option value="cap">Cap</option></select></div>
@@ -297,6 +300,33 @@ function store(i) {
   style.value = c.style; hat.value = c.hat;
   c.preview = $(".body").getContext("2d");
   defaultHead(c, i);
+
+  const snd = $(".snd"), play = $(".play"), del = $(".del"), info = $(".sndinfo");
+  const key = "khena2a-sound" + i;
+  const hint = i === 2 ? "Plays when the referee shouts FIGHT!" : "Plays on the special move and on a win.";
+  const showSound = msg => { info.textContent = msg || hint; play.disabled = del.disabled = !c.sound; };
+  try { c.sound = localStorage.getItem(key); } catch (e) {}
+  showSound(c.sound && "Sound saved. " + hint);
+  snd.onchange = () => {
+    const f = snd.files[0];
+    snd.value = "";
+    if (!f) return;
+    if (f.size > 1500000) return showSound("Too big. Use a short clip under 1.5 MB.");
+    const reader = new FileReader();
+    reader.onload = () => {
+      c.sound = reader.result;
+      try { localStorage.setItem(key, c.sound); } catch (e) {}
+      showSound("Added: " + f.name);
+      playClip(c);
+    };
+    reader.readAsDataURL(f);
+  };
+  play.onclick = () => { muted = false; playClip(c); };
+  del.onclick = () => {
+    stopClip(); c.sound = null;
+    try { localStorage.removeItem(key); } catch (e) {}
+    showSound();
+  };
 
   const manualDone = () => { c.custom = true; status.textContent = "Face cut by hand."; store(i); };
   file.onchange = () => {
@@ -355,6 +385,17 @@ function beep(freq, dur = .08, type = "square", vol = .08, slide = 0) {
   o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur);
 }
 
+/* a character's own clip, at most 6 seconds, one at a time */
+let clip = null, clipTimer = 0;
+function stopClip() { clearTimeout(clipTimer); if (clip) clip.pause(); clip = null; }
+function playClip(c) {
+  if (muted || !c.sound) return;
+  stopClip();
+  clip = new Audio(c.sound);
+  clip.play().catch(() => {});
+  clipTimer = setTimeout(stopClip, 6000);
+}
+
 /* ---------- game ---------- */
 const ctx = game.getContext("2d");
 const low = document.createElement("canvas"); low.width = 480; low.height = 270;
@@ -383,7 +424,7 @@ addEventListener("keydown", e => {
   if (e.repeat) return;
   held.add(e.code); pressed.add(e.code);
   if (e.code === "KeyP") paused = !paused;
-  if (e.code === "KeyM") muted = !muted;
+  if (e.code === "KeyM") { muted = !muted; if (muted) stopClip(); }
   if (phase === "matchover" && timer > 40 && e.code === "Enter") newMatch();
 });
 addEventListener("keyup", e => held.delete(e.code));
@@ -435,7 +476,7 @@ function control(f, o) {
   if (free) {
     f.face = o.x >= f.x ? 1 : -1;
     f.vx = 0;
-    if (p.special && f.meter >= 100) { f.meter = 0; set(f, "special"); beep(200, .4, "sawtooth", .1, 700); }
+    if (p.special && f.meter >= 100) { f.meter = 0; set(f, "special"); beep(200, .4, "sawtooth", .1, 700); playClip(f.c); }
     else if (p.grab) set(f, "grab");
     else if (p.punch) { set(f, "punch"); beep(180, .05, "triangle"); }
     else if (p.kick) { set(f, "kick"); beep(140, .07, "triangle"); }
@@ -537,6 +578,7 @@ function endRound(w) {
   phase = "roundover"; timer = 0; ref.arm = 0;
   if (w === null) { banner = "DRAW!"; return; }
   F[w].wins++;
+  playClip(F[w].c);
   set(F[w], "win");
   banner = F[w].c.name + " WINS THE ROUND!";
   beep(520, .15); setTimeout(() => beep(660, .15), 150); setTimeout(() => beep(880, .3), 300);
@@ -550,7 +592,7 @@ function update() {
 
   const [a, b] = F;
   if (phase === "intro") {
-    if (timer === 60) { banner = "FIGHT!"; beep(700, .3); }
+    if (timer === 60) { banner = "FIGHT!"; beep(700, .3); playClip(chars[2]); }
     if (timer > 105) { phase = "fight"; banner = ""; }
   } else if (phase === "fight") {
     control(a, b); control(b, a);
@@ -966,7 +1008,7 @@ let idleT = 0;
 })();
 play2.onclick = () => start(false);
 play1.onclick = () => start(true);
-back.onclick = () => { running = false; setup.style.display = "block"; stage.style.display = "none"; };
+back.onclick = () => { stopClip(); running = false; setup.style.display = "block"; stage.style.display = "none"; };
 </script>
 </body>
 </html>
